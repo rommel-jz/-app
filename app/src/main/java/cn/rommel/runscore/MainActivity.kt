@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -140,7 +141,7 @@ private fun Dashboard(model: RunModel) {
                 }
                 Text(when {
                     selected != null -> "跑步明细"
-                    tab == 0 -> "每日跑步记分"
+                    tab == 0 -> stringResource(R.string.app_name)
                     tab == 1 -> "跑步历史"
                     else -> "设置"
                 }, fontSize = 21.sp, fontWeight = FontWeight.Bold)
@@ -149,7 +150,7 @@ private fun Dashboard(model: RunModel) {
                     if (model.connected) model.sync() else tab = 2
                 }, enabled = !model.syncing) {
                     Icon(Icons.Default.Refresh, null, Modifier.size(18.dp))
-                    Text(if (model.connected) " 重新同步" else " 数据来源")
+                    Text(if (model.connected) " 重新同步" else " 自动记入")
                 }
                 if (tab == 1 && selected == null) {
                     TextButton(onClick = { adding = model.today }) { Text("补录") }
@@ -164,6 +165,9 @@ private fun Dashboard(model: RunModel) {
                     LazyColumn(contentPadding = PaddingValues(18.dp, 0.dp, 18.dp, 24.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         item { Hero(current, day == model.today) }
+                        if ((model.miEnabled || model.noticesEnabled) && day == model.today) item {
+                            Note(model.miStatus ?: model.miLast ?: "已开启自动记入，等待小米跑步结果")
+                        }
                         if (model.connected && day == model.today) item {
                             Note(if (model.syncing) "正在同步…" else model.syncError ?: "上次同步  ${model.lastSync}")
                         }
@@ -174,9 +178,9 @@ private fun Dashboard(model: RunModel) {
                                     Icon(Icons.Default.Add, null)
                                     Text(" 记录跑步")
                                 }
-                                OutlinedButton(onClick = importImage, Modifier.weight(1f).height(50.dp),
-                                    enabled = !model.reading, shape = RoundedCornerShape(16.dp)) {
-                                    Text("导入截图")
+                                OutlinedButton(onClick = { context.openMiFitness() }, Modifier.weight(1f).height(50.dp),
+                                    shape = RoundedCornerShape(16.dp)) {
+                                    Text("小米运动健康")
                                 }
                             }
                         }
@@ -185,7 +189,10 @@ private fun Dashboard(model: RunModel) {
                             Panel {
                                 Text(current.status ?: "暂无跑步记录", fontWeight = FontWeight.SemiBold)
                                 Note(when {
-                                    day == model.today -> "打开小米运动健康的单次跑步详情，截屏后点「导入截图」，也可以从相册分享给本应用。"
+                                    day == model.today && model.miEnabled -> "手表同步后，如果跑步未记入，请打开小米运动健康的单次跑步详情，停留约 2 秒。"
+                                    day == model.today && model.noticesEnabled -> "正在等待完整的跑步结果通知。如果手机没有此类通知，可在设置中开启详情记入。"
+                                    day == model.today && model.connected -> "等待小米将跑步共享到 Health Connect 后再刷新。"
+                                    day == model.today -> "可在设置中开启小米跑步自动记入，或点「记录跑步」补录。"
                                     current.confirmed -> "当天按 0 km 计分，补录后自动重算。"
                                     else -> "确认没跑后，当天按 0 km 计 −1 分。"
                                 })
@@ -200,7 +207,8 @@ private fun Dashboard(model: RunModel) {
                                     Column(Modifier.weight(1f)) {
                                         Text(run.clock + if (run.treadmill) "   跑步机" else "   户外跑步",
                                             fontWeight = FontWeight.SemiBold)
-                                        Note(duration(run.seconds) + if (run.imported) " · 小米（含暂停）" else " · 手动")
+                                        val origin = run.miSource?.label ?: if (run.imported) "小米（含暂停）" else "手动"
+                                        Note(duration(run.seconds) + " · " + origin)
                                     }
                                     Text(run.distance?.let { km(it) + " km" } ?: "补录距离",
                                         fontWeight = FontWeight.Bold, color = Green)

@@ -1,0 +1,6 @@
+<resources>
+    <string name="app_name">逐风记</string>
+    <string name="mi_notice">逐风记 · 小米跑步通知记入</string>
+    <string name="mi_service">逐风记 · 小米跑步自动记入</string>
+    <string name="mi_description">仅处理小米运动健康的前台跑步详情页。只在本机保存跑步类型、日期时间、距离和时长。不截屏、不模拟操作、不上传页面。可随时在此关闭。</string>
+</resources>

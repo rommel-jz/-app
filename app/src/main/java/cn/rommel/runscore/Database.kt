@@ -30,6 +30,16 @@ interface RunDao {
         put(run)
     }
 
+    @Query("SELECT * FROM runs WHERE day BETWEEN :first AND :last")
+    suspend fun nearby(first: Long, last: Long): List<Run>
+
+    @Transaction
+    suspend fun importMiRun(run: Run): ImportOutcome {
+        val outcome = checkIncoming(run, nearby(run.day - 1, run.day + 1))
+        if (outcome == ImportOutcome.SAVED) save(run)
+        return outcome
+    }
+
     @Query("SELECT * FROM runs WHERE imported = 1 AND day BETWEEN :first AND :today")
     suspend fun imported(first: Long, today: Long): List<Run>
 
@@ -40,8 +50,10 @@ interface RunDao {
     suspend fun merge(first: Long, today: Long, incoming: List<Run>, verifiedFrom: Long) {
         val old = imported(first, today).associateBy { it.id }
         val received = incoming.associateBy { it.id }
+        val localStarts = nearby(first, today).filter { it.miSource != null }.map { it.start / 60000 }.toSet()
         for (id in old.keys - received.keys) delete(id)
         for (run in incoming) {
+            if (run.start / 60000 in localStarts) continue
             val previous = old[run.id]
             save(run.copy(correction = previous?.correction,
                 keepOverlap = previous?.keepOverlap == true && previous.start == run.start))

@@ -13,7 +13,7 @@ import java.time.*
 import java.time.format.DateTimeFormatter
 import kotlin.reflect.KClass
 
-private const val MI_FITNESS = "com.xiaomi.wearable"
+internal val miPackages = setOf("com.mi.health", "com.xiaomi.wearable")
 const val SYNC_DAYS = 30L
 val healthPermissions = setOf(
     HealthPermission.getReadPermission(ExerciseSessionRecord::class),
@@ -21,7 +21,7 @@ val healthPermissions = setOf(
 )
 
 private suspend fun <T : Record> HealthConnectClient.readXiaomi(
-    type: KClass<T>, from: Instant, to: Instant
+    type: KClass<T>, from: Instant, to: Instant, sources: Set<String> = miPackages
 ): List<T> {
     val items = mutableListOf<T>()
     var token: String? = null
@@ -29,10 +29,10 @@ private suspend fun <T : Record> HealthConnectClient.readXiaomi(
         val page = readRecords(ReadRecordsRequest(
             recordType = type,
             timeRangeFilter = TimeRangeFilter.between(from, to),
-            dataOriginFilter = setOf(DataOrigin(MI_FITNESS)),
+            dataOriginFilter = sources.map { DataOrigin(it) }.toSet(),
             pageToken = token
         ))
-        items.addAll(page.records.filter { it.metadata.dataOrigin.packageName == MI_FITNESS })
+        items.addAll(page.records.filter { it.metadata.dataOrigin.packageName in sources })
         token = page.pageToken
     } while (token != null)
     return items
@@ -71,11 +71,12 @@ suspend fun readHealth(context: Context, first: LocalDate, today: LocalDate): He
         val end = session.endTime
         val local = start.atZone(session.startZoneOffset ?: zone)
         if (local.toLocalDate() !in first..today) return@mapNotNull null
-        val parts = client.readXiaomi(DistanceRecord::class, start, end).map {
+        val source = session.metadata.dataOrigin.packageName
+        val parts = client.readXiaomi(DistanceRecord::class, start, end, setOf(source)).map {
             Segment(it.startTime, it.endTime, it.distance.inMeters)
         }
         Run(
-            id = "$MI_FITNESS:${session.metadata.id}",
+            id = "$source:${session.metadata.id}",
             day = local.toLocalDate().toEpochDay(),
             start = start.toEpochMilli(),
             seconds = Duration.between(start, end).seconds,
@@ -85,5 +86,5 @@ suspend fun readHealth(context: Context, first: LocalDate, today: LocalDate): He
             clock = local.format(DateTimeFormatter.ofPattern("HH:mm"))
         )
     }
-    return HealthResult(runs, sessions.size)
+    return HealthResult(runs.sortedBy { it.meters == null }.distinctBy { it.start / 60000 }, sessions.size)
 }

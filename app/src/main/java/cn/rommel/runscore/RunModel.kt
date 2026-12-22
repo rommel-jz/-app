@@ -27,6 +27,14 @@ class RunModel(app: Application) : AndroidViewModel(app) {
     }
     var connected by mutableStateOf(prefs.getBoolean("health", false))
         private set
+    var miEnabled by mutableStateOf(false)
+        private set
+    var noticesEnabled by mutableStateOf(false)
+        private set
+    var miStatus by mutableStateOf<String?>(null)
+        private set
+    var miLast by mutableStateOf<String?>(null)
+        private set
     var lastSync by mutableStateOf(prefs.getString("last", null))
     var syncing by mutableStateOf(false)
     var syncError by mutableStateOf<String?>(null)
@@ -81,6 +89,10 @@ class RunModel(app: Application) : AndroidViewModel(app) {
 
     fun resume() {
         today = LocalDate.now()
+        miEnabled = getApplication<Application>().miServiceEnabled()
+        noticesEnabled = getApplication<Application>().miNoticeEnabled()
+        miStatus = prefs.getString(MI_STATUS, null)
+        miLast = prefs.getString(MI_LAST, null)
         allowed = Reminders.allowed(getApplication())
         if (connected) sync()
         if (autoUpdate && System.currentTimeMillis() - prefs.getLong("checked", 0) >= 86_400_000L) {
@@ -119,8 +131,8 @@ class RunModel(app: Application) : AndroidViewModel(app) {
                 }
                 if (result.runs.isEmpty()) {
                     syncError = if (result.sessions == 0)
-                        "Health Connect 近 30 天没有小米运动记录。若小米未提供共享入口，请使用截图导入。"
-                    else "读到 ${result.sessions} 条小米运动记录，其中没有标记为户外跑或跑步机的记录。可用截图导入。"
+                        "Health Connect 近 30 天没有小米运动记录。未提供共享入口时可开启小米跑步自动记入。"
+                    else "读到 ${result.sessions} 条小米运动记录，其中没有标记为户外跑或跑步机的记录。"
                     return@launch
                 }
                 val since = if (connected) prefs.getLong("connectedSince", end.toEpochDay()) else end.toEpochDay()
