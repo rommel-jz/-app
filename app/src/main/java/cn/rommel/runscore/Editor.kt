@@ -1,6 +1,5 @@
 package cn.rommel.runscore
 
-import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -17,16 +16,23 @@ import java.time.format.DateTimeFormatter
 import java.util.UUID
 
 @Composable
-fun RunEditor(run: Run?, initial: LocalDate, model: RunModel, close: () -> Unit) {
+fun RunEditor(
+    run: Run?, initial: LocalDate, model: RunModel,
+    draft: RunDraft? = null, onImported: (LocalDate) -> Unit = {}, close: () -> Unit
+) {
     val context = LocalContext.current
     val imported = run?.imported == true
-    var date by remember { mutableStateOf(initial) }
-    var time by remember { mutableStateOf(run?.let { LocalTime.parse(it.clock) }
+    var date by remember { mutableStateOf(draft?.date ?: initial) }
+    var hasDate by remember { mutableStateOf(draft == null || draft.date != null) }
+    var hasTime by remember { mutableStateOf(draft == null || draft.clock != null) }
+    var time by remember { mutableStateOf(draft?.clock ?: run?.let { LocalTime.parse(it.clock) }
         ?: LocalTime.now().let { if (it.toSecondOfDay() < 1800) LocalTime.MIDNIGHT
             else it.minusMinutes(30).withSecond(0).withNano(0) }) }
-    var distance by remember { mutableStateOf(run?.distance?.let { km(it) }.orEmpty()) }
-    var minutes by remember { mutableStateOf(run?.let { (it.seconds / 60).toString() }.orEmpty()) }
-    var treadmill by remember { mutableStateOf(run?.treadmill ?: false) }
+    var distance by remember { mutableStateOf(draft?.kilometers ?: run?.distance?.let { km(it) }.orEmpty()) }
+    val totalSeconds = draft?.seconds?.toLong() ?: run?.seconds
+    var minutes by remember { mutableStateOf(totalSeconds?.let { (it / 60).toString() }.orEmpty()) }
+    var seconds by remember { mutableStateOf(((totalSeconds ?: 0L) % 60L).toString()) }
+    var treadmill by remember { mutableStateOf(draft?.treadmill ?: run?.treadmill ?: false) }
     var error by remember { mutableStateOf("") }
     var deleting by remember { mutableStateOf(false) }
     val conflict = run != null && model.days[initial]?.conflicts?.contains(run.id) == true
@@ -34,40 +40,49 @@ fun RunEditor(run: Run?, initial: LocalDate, model: RunModel, close: () -> Unit)
 
     fun save() {
         val meters = distance.toBigDecimalOrNull()?.movePointRight(3)?.toDouble()
-        val duration = minutes.toLongOrNull()
+        val mins = minutes.toLongOrNull()
+        val secs = seconds.ifBlank { "0" }.toLongOrNull()
         val start = date.atTime(time).atZone(ZoneId.systemDefault()).toInstant()
         when {
             !editable -> close()
+            !hasDate || !hasTime -> error = "请补充日期和开始时间"
             meters == null || meters !in 1.0..999999.0 || !Regex("""\d+(\.\d{1,3})?""").matches(distance) ->
                 error = "距离需为 0.001 至 999.999 km，最多三位小数"
             imported -> { model.save(run!!.copy(correction = meters)); close() }
-            duration == null || duration !in 1L..1440L -> error = "请输入 1 至 1440 分钟"
+            mins == null || mins !in 0L..1440L || secs == null || secs !in 0L..59L ||
+                mins * 60 + secs !in 1L..86400L -> error = "时长应在 1 秒到 24 小时之间，秒数为 0 至 59"
             start > Instant.now() -> error = "开始时间不能晚于现在"
+            draft != null && model.alreadyRecorded(start.toEpochMilli()) ->
+                error = "这个开始时间已有记录，请到历史页核对，避免重复导入。"
             else -> {
                 model.save(Run(run?.id ?: UUID.randomUUID().toString(), date.toEpochDay(),
-                    start.toEpochMilli(), duration * 60, meters, treadmill))
+                    start.toEpochMilli(), mins * 60 + secs, meters, treadmill))
+                if (draft != null) onImported(date)
                 close()
             }
         }
     }
 
     AlertDialog(onDismissRequest = close,
-        title = { Text(if (deleting) "删除这次跑步？" else if (run == null) "记录跑步" else "核对跑步") },
+        title = { Text(when {
+            deleting -> "删除这次跑步？"
+            draft != null -> "核对截图信息"
+            run == null -> "记录跑步"
+            else -> "核对跑步"
+        }) },
         text = {
             if (deleting) Text("删除后会重新计算当天分数。")
             else Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (!imported) {
+                    if (draft != null) Note("请核对识别结果，保存后可以修改。不会保存截图。")
                     Row {
                         TextButton(onClick = {
-                            DatePickerDialog(context, { _, y, m, d -> date = LocalDate.of(y, m + 1, d) },
-                                date.year, date.monthValue - 1, date.dayOfMonth).apply {
-                                datePicker.maxDate = System.currentTimeMillis()
-                            }.show()
-                        }) { Text(date.toString()) }
+                            context.pickDate(date.coerceAtMost(model.today)) { date = it; hasDate = true }
+                        }) { Text(if (hasDate) date.toString() else "选择日期") }
                         TextButton(onClick = {
-                            TimePickerDialog(context, { _, h, m -> time = LocalTime.of(h, m) },
+                            TimePickerDialog(context, { _, h, m -> time = LocalTime.of(h, m); hasTime = true },
                                 time.hour, time.minute, true).show()
-                        }) { Text("开始 " + time.format(DateTimeFormatter.ofPattern("HH:mm"))) }
+                        }) { Text(if (hasTime) "开始 " + time.format(DateTimeFormatter.ofPattern("HH:mm")) else "选择时间") }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         FilterChip(!treadmill, { treadmill = false }, { Text("户外跑步") })
@@ -80,9 +95,12 @@ fun RunEditor(run: Run?, initial: LocalDate, model: RunModel, close: () -> Unit)
                 OutlinedTextField(distance, { distance = it.replace(',', '.') },
                     Modifier.fillMaxWidth(), enabled = editable, singleLine = true,
                     label = { Text("距离（km）") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
-                if (!imported) OutlinedTextField(minutes, { minutes = it },
-                    Modifier.fillMaxWidth(), singleLine = true,
-                    label = { Text("时长（分钟）") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                if (!imported) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(minutes, { minutes = it }, Modifier.weight(1.25f), singleLine = true,
+                        label = { Text("时长（分）") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                    OutlinedTextField(seconds, { seconds = it }, Modifier.weight(1f), singleLine = true,
+                        label = { Text("秒") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                }
                 if (conflict) {
                     Note("时段重叠，暂停计分。若为同一次跑步，请删除手动记录或在来源中更正。")
                     OutlinedButton(onClick = { model.save(run!!.copy(keepOverlap = true)); close() }) {

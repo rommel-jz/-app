@@ -14,6 +14,7 @@ import java.time.format.DateTimeFormatter
 import kotlin.reflect.KClass
 
 private const val MI_FITNESS = "com.xiaomi.wearable"
+const val SYNC_DAYS = 30L
 val healthPermissions = setOf(
     HealthPermission.getReadPermission(ExerciseSessionRecord::class),
     HealthPermission.getReadPermission(DistanceRecord::class)
@@ -51,15 +52,17 @@ fun reliableDistance(start: Instant, end: Instant, segments: List<Segment>): Dou
     return total.takeIf { it.isFinite() && it > 0 }
 }
 
-suspend fun readHealth(context: Context, first: LocalDate, today: LocalDate): List<Run> {
+data class HealthResult(val runs: List<Run>, val sessions: Int)
+
+suspend fun readHealth(context: Context, first: LocalDate, today: LocalDate): HealthResult {
     val client = HealthConnectClient.getOrCreate(context)
     if (!client.permissionController.getGrantedPermissions().containsAll(healthPermissions)) {
         throw SecurityException()
     }
     val zone = ZoneId.systemDefault()
-    val from = first.minusDays(1).atStartOfDay(zone).toInstant()
+    val from = first.atStartOfDay(zone).toInstant()
     val sessions = client.readXiaomi(ExerciseSessionRecord::class, from, Instant.now())
-    return sessions.mapNotNull { session ->
+    val runs = sessions.mapNotNull { session ->
         val treadmill = session.exerciseType == ExerciseSessionRecord.EXERCISE_TYPE_RUNNING_TREADMILL
         if (!treadmill && session.exerciseType != ExerciseSessionRecord.EXERCISE_TYPE_RUNNING) {
             return@mapNotNull null
@@ -82,4 +85,5 @@ suspend fun readHealth(context: Context, first: LocalDate, today: LocalDate): Li
             clock = local.format(DateTimeFormatter.ofPattern("HH:mm"))
         )
     }
+    return HealthResult(runs, sessions.size)
 }

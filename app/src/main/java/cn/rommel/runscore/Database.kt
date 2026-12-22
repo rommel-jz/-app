@@ -37,7 +37,7 @@ interface RunDao {
     suspend fun count(day: Long): Int
 
     @Transaction
-    suspend fun merge(first: Long, today: Long, incoming: List<Run>) {
+    suspend fun merge(first: Long, today: Long, incoming: List<Run>, verifiedFrom: Long) {
         val old = imported(first, today).associateBy { it.id }
         val received = incoming.associateBy { it.id }
         for (id in old.keys - received.keys) delete(id)
@@ -46,10 +46,13 @@ interface RunDao {
             save(run.copy(correction = previous?.correction,
                 keepOverlap = previous?.keepOverlap == true && previous.start == run.start))
         }
-        for (day in first until today) {
-            if (count(day) == 0) checkDay(CheckedDay(day, false))
+        for (day in maxOf(first, verifiedFrom) until today) {
+            if (count(day) == 0) markEmptyIfNew(CheckedDay(day, false))
         }
     }
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun markEmptyIfNew(day: CheckedDay)
 }
 
 @Database(entities = [Run::class, CheckedDay::class], version = 1, exportSchema = false)

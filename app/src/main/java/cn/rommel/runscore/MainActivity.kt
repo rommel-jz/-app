@@ -7,6 +7,8 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.compose.foundation.*
@@ -21,6 +23,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -33,22 +36,24 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import androidx.core.content.IntentCompat
 import kotlinx.coroutines.delay
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-private val Pine = Color(0xff12473d)
-private val Lime = Color(0xffcefa77)
-private val Green = Color(0xff146955)
-private val Muted = Color(0xff62736d)
-private val Paper = Color(0xfff4f6f1)
-private val dateFormat = DateTimeFormatter.ofPattern("M 月 d 日   EEEE", Locale.CHINA)
+internal val Pine = Color(0xff12473d)
+internal val Lime = Color(0xffcefa77)
+internal val Green = Color(0xff146955)
+internal val Muted = Color(0xff62736d)
+internal val Paper = Color(0xfff4f6f1)
+internal val dateFormat = DateTimeFormatter.ofPattern("M 月 d 日   EEEE", Locale.CHINA)
 
 class MainActivity : ComponentActivity() {
     private val model: RunModel by viewModels()
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) receiveImage(intent)
         window.statusBarColor = android.graphics.Color.rgb(244, 246, 241)
         window.navigationBarColor = android.graphics.Color.WHITE
         WindowCompat.getInsetsController(window, window.decorView).apply {
@@ -61,6 +66,18 @@ class MainActivity : ComponentActivity() {
                 secondaryContainer = Color(0xffdef4ce), onSecondaryContainer = Pine)) {
                 Dashboard(model)
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        receiveImage(intent)
+    }
+
+    private fun receiveImage(intent: Intent) {
+        if (intent.action == Intent.ACTION_SEND && intent.type?.startsWith("image/") == true) {
+            IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+                ?.takeIf { it.scheme == "content" }?.let(model::scan)
         }
     }
 
@@ -80,10 +97,15 @@ fun Context.openLink(url: String) {
 
 @Composable
 private fun Dashboard(model: RunModel) {
+    val historyState = rememberSaveableStateHolder()
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var selected by rememberSaveable { mutableStateOf<Long?>(null) }
     var edit by remember { mutableStateOf<Run?>(null) }
     var adding by remember { mutableStateOf<LocalDate?>(null) }
+    val images = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        uri?.let(model::scan)
+    }
+    val importImage = { images.launch("image/*") }
     val context = LocalContext.current
     val day = selected?.let { LocalDate.ofEpochDay(it) } ?: model.today
     val current = model.days[day] ?: Summary(day, emptyList(), emptySet(), false, false)
@@ -127,15 +149,17 @@ private fun Dashboard(model: RunModel) {
                     if (model.connected) model.sync() else tab = 2
                 }, enabled = !model.syncing) {
                     Icon(Icons.Default.Refresh, null, Modifier.size(18.dp))
-                    Text(if (model.connected) " 重新同步" else " 连接小米")
+                    Text(if (model.connected) " 重新同步" else " 数据来源")
                 }
                 if (tab == 1 && selected == null) {
                     TextButton(onClick = { adding = model.today }) { Text("补录") }
                 }
             }
             when {
-                tab == 2 -> Settings(model)
-                tab == 1 && selected == null -> History(model) { selected = it.toEpochDay() }
+                tab == 2 -> Settings(model, importImage)
+                tab == 1 && selected == null -> historyState.SaveableStateProvider("history") {
+                    History(model) { selected = it.toEpochDay() }
+                }
                 else -> key(day) {
                     LazyColumn(contentPadding = PaddingValues(18.dp, 0.dp, 18.dp, 24.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -144,10 +168,16 @@ private fun Dashboard(model: RunModel) {
                             Note(if (model.syncing) "正在同步…" else model.syncError ?: "上次同步  ${model.lastSync}")
                         }
                         item {
-                            Button(onClick = { adding = day }, Modifier.fillMaxWidth().height(50.dp),
-                                shape = RoundedCornerShape(16.dp)) {
-                                Icon(Icons.Default.Add, null)
-                                Text(" 记录跑步", fontSize = 16.sp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Button(onClick = { adding = day }, Modifier.weight(1f).height(50.dp),
+                                    shape = RoundedCornerShape(16.dp)) {
+                                    Icon(Icons.Default.Add, null)
+                                    Text(" 记录跑步")
+                                }
+                                OutlinedButton(onClick = importImage, Modifier.weight(1f).height(50.dp),
+                                    enabled = !model.reading, shape = RoundedCornerShape(16.dp)) {
+                                    Text("导入截图")
+                                }
                             }
                         }
                         item { Heading("跑步明细") }
@@ -155,7 +185,7 @@ private fun Dashboard(model: RunModel) {
                             Panel {
                                 Text(current.status ?: "暂无跑步记录", fontWeight = FontWeight.SemiBold)
                                 Note(when {
-                                    day == model.today -> "今天还没有计分。跑完后手动记录，或在设置中连接小米运动健康。"
+                                    day == model.today -> "打开小米运动健康的单次跑步详情，截屏后点「导入截图」，也可以从相册分享给本应用。"
                                     current.confirmed -> "当天按 0 km 计分，补录后自动重算。"
                                     else -> "确认没跑后，当天按 0 km 计 −1 分。"
                                 })
@@ -185,7 +215,22 @@ private fun Dashboard(model: RunModel) {
             }
         }
     }
-    if (adding != null || edit != null) {
+    if (model.reading) {
+        AlertDialog(onDismissRequest = {}, title = { Text("正在本机识别截图…") },
+            text = { LinearProgressIndicator(Modifier.fillMaxWidth()) }, confirmButton = {})
+    } else if (model.importError != null) {
+        AlertDialog(onDismissRequest = { model.importError = null }, title = { Text("截图未导入") },
+            text = { Text(model.importError.orEmpty()) },
+            confirmButton = { TextButton(onClick = { model.importError = null; importImage() }) { Text("重新选择") } },
+            dismissButton = { TextButton(onClick = { model.importError = null }) { Text("取消") } })
+    } else if (model.draft != null) {
+        RunEditor(null, model.today, model, model.draft, onImported = {
+            tab = if (it == model.today) 0 else 1
+            selected = it.takeIf { date -> date != model.today }?.toEpochDay()
+            adding = null
+            edit = null
+        }) { model.draft = null }
+    } else if (adding != null || edit != null) {
         RunEditor(edit, adding ?: day, model) { edit = null; adding = null }
     }
     val release = model.update
@@ -247,36 +292,6 @@ private fun Hero(summary: Summary, today: Boolean) {
             }
             Text(summary.status ?: if (today) nextGoal(summary.meters) else "当日累计得分",
                 color = Lime, fontWeight = FontWeight.SemiBold)
-        }
-    }
-}
-
-@Composable
-private fun History(model: RunModel, select: (LocalDate) -> Unit) {
-    val week = model.days.values.filter { it.date in model.today.minusDays(6)..model.today }
-    LazyColumn(contentPadding = PaddingValues(18.dp, 0.dp, 18.dp, 20.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item {
-            Panel {
-                Heading("近 7 天")
-                Text("${km(week.sumOf { it.meters })} km    ·    ${scoreText(week.sumOf { it.score ?: 0.0 })} 分",
-                    color = Green, fontSize = 23.sp, fontWeight = FontWeight.Bold)
-                Note("共 ${week.sumOf { it.runs.size }} 次跑步，已计分 ${week.count { it.score != null }} 天")
-            }
-        }
-        items(model.days.values.toList(), key = { it.date.toEpochDay() }) { day ->
-            Panel(Modifier.clickable { select(day.date) }) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(day.date.toString(), fontWeight = FontWeight.SemiBold)
-                        Note(if (day.runs.isEmpty()) day.status.orEmpty()
-                            else "${km(day.meters)} km  ·  ${duration(day.seconds)}")
-                        if (day.runs.isNotEmpty() && day.status != null) Note(day.status)
-                    }
-                    Text(scoreText(day.score) + " 分", color = Green, fontWeight = FontWeight.Bold)
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Muted)
-                }
-            }
         }
     }
 }

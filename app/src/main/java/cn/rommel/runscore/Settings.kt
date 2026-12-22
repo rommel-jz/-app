@@ -32,7 +32,7 @@ private fun Toggle(label: String, value: Boolean, change: (Boolean) -> Unit) {
 }
 
 @Composable
-fun Settings(model: RunModel) {
+fun Settings(model: RunModel, importImage: () -> Unit) {
     val context = LocalContext.current
     val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         model.allowed = Reminders.allowed(context)
@@ -85,9 +85,13 @@ fun Settings(model: RunModel) {
         }
         Panel {
             Heading("小米运动健康")
-            Text(if (model.connected) "已连接 Health Connect" else "当前为手动记录")
-            Note(if (available) "先在小米运动健康中开启 Health Connect 同步。连接后打开应用会读取近 7 天的跑步和距离，请核对第一条记录。"
-                else "此设备未启用 Health Connect，可继续手动记录。")
+            Text("从跑步详情导入")
+            Note("在小米运动健康里打开一次跑步，截取包含日期、公里数和运动时长的画面。可裁掉地图，再选择图片或从相册分享。")
+            OutlinedButton(onClick = importImage, enabled = !model.reading) { Text("导入截图") }
+            HorizontalDivider()
+            Text(if (model.connected) "已连接 Health Connect" else "可选 · Health Connect 自动同步")
+            Note(if (available) "仅当小米运动健康的「三方数据管理」里有 Health Connect 且已开启共享，才能自动读取近 30 天的跑步。没有该入口时请导入截图，无需反复授权。"
+                else "此设备未启用 Health Connect，可使用截图或手动记录。")
             model.lastSync?.let { Note("上次同步  $it") }
             model.syncError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             if (available) OutlinedButton(enabled = !model.syncing, onClick = {
@@ -112,7 +116,8 @@ class PrivacyActivity : ComponentActivity() {
                     Column(Modifier.verticalScroll(rememberScrollState()).padding(24.dp),
                         verticalArrangement = Arrangement.spacedBy(20.dp)) {
                         Heading("数据与隐私")
-                        Text("每日跑步记分只在你授权后读取 Health Connect 的运动与距离，用于筛选小米跑步、计算跑量和得分。不会读取心率或定位轨迹。")
+                        Text("授权后仅从 Health Connect 读取运动与距离，用于筛选小米跑步和计分，不申请心率或定位权限。")
+                        Text("截图识别使用内置的 Google ML Kit。图片与识别结果在本机处理，仅保存核对后的跑步数据，不保存图片。SDK 可能向 Google 发送设备、应用和性能等诊断信息。")
                         Text("明细保存在本机。停用同步后保留已有记录，可在系统健康数据共享设置中撤销权限。清除应用数据或卸载会删除本地记录。")
                         Text("检查版本和下载应用会访问 GitHub，不发送跑步数据。提醒由手机本地发出。")
                         Button(onClick = { finish() }) { Text("返回") }

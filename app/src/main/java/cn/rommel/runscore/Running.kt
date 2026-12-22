@@ -99,6 +99,7 @@ fun summaries(
         val items = byDate[date].orEmpty()
         val confirmed = date < today && date in checked
         Summary(date, items, items.map { it.id }.filter { it in conflicts }.toSet(), confirmed,
-            syncPending && !date.isBefore(today.minusDays(6)) && checked[date]?.manual != true)
+            syncPending && !date.isBefore(today.minusDays(SYNC_DAYS - 1)) &&
+                checked[date]?.manual != true && (items.isEmpty() || items.any { it.imported }))
     }
 }

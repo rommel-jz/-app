@@ -16,8 +16,8 @@ android {
         applicationId = "cn.rommel.runscore"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
     }
 
     if (signingFile.exists()) {
@@ -31,6 +31,7 @@ android {
         buildTypes.getByName("release").signingConfig = signingConfigs.getByName("localRelease")
     }
     buildTypes.getByName("debug").applicationIdSuffix = ".debug"
+    packaging.jniLibs.useLegacyPackaging = true
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -57,6 +58,7 @@ dependencies {
     implementation("androidx.room:room-ktx:2.6.1")
     kapt("androidx.room:room-compiler:2.6.1")
     implementation("androidx.health.connect:connect-client:1.1.0-alpha07")
+    implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }

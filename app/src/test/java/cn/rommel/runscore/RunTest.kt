@@ -43,8 +43,13 @@ class RunTest {
 
     @Test fun unverifiedDataIsNotScored() {
         val run = sample("a", 5000.0)
-        assertNull(summaries(today, listOf(run), emptyList(), true).getValue(today).score)
+        assertNull(summaries(today, listOf(run.copy(imported = true)), emptyList(), true).getValue(today).score)
         assertNull(summaries(today, listOf(run.copy(meters = null)), emptyList(), false).getValue(today).score)
+    }
+
+    @Test fun failedHealthReadDoesNotCancelManualScores() {
+        val manual = sample("a", 5000.0)
+        assertEquals(1.0, summaries(today, listOf(manual), emptyList(), true).getValue(today).score)
     }
 
     @Test fun overlappingImportsNeedAChoice() {

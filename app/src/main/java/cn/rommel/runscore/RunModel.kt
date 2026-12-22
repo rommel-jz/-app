@@ -1,6 +1,7 @@
 package cn.rommel.runscore
 
 import android.app.Application
+import android.net.Uri
 import androidx.compose.runtime.*
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -16,6 +17,14 @@ class RunModel(app: Application) : AndroidViewModel(app) {
     private var checks by mutableStateOf(emptyList<CheckedDay>())
     var today by mutableStateOf(LocalDate.now())
         private set
+    var scoreFrom by mutableStateOf(prefs.getString("scoreFrom", null)?.let(LocalDate::parse))
+        private set
+
+    fun setStart(date: LocalDate) {
+        if (date > today) return
+        scoreFrom = date
+        prefs.edit().putString("scoreFrom", date.toString()).apply()
+    }
     var connected by mutableStateOf(prefs.getBoolean("health", false))
         private set
     var lastSync by mutableStateOf(prefs.getString("last", null))
@@ -34,6 +43,34 @@ class RunModel(app: Application) : AndroidViewModel(app) {
     var update by mutableStateOf<Release?>(null)
     var showUpdate by mutableStateOf(false)
     private var syncJob: Job? = null
+    var draft by mutableStateOf<RunDraft?>(null)
+    var reading by mutableStateOf(false)
+        private set
+    var importError by mutableStateOf<String?>(null)
+
+    fun scan(uri: Uri) {
+        if (reading) return
+        viewModelScope.launch {
+            reading = true
+            importError = null
+            try {
+                draft = withContext(Dispatchers.IO) { readScreenshot(getApplication(), uri) }
+                if (draft == null) importError = "没找到跑步数据。请选择包含跑步类型、公里数、日期和运动时长的详情截图。"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: SecurityException) {
+                importError = "未获得图片读取权限，请从本应用的「导入截图」重新选择。"
+            } catch (_: com.google.mlkit.common.MlKitException) {
+                importError = "文字识别未完成，请裁掉地图、保留跑步数据后重试。"
+            } catch (_: Exception) {
+                importError = "无法读取这张图，请重新选择清晰的跑步详情截图。"
+            } finally {
+                reading = false
+            }
+        }
+    }
+
+    fun alreadyRecorded(start: Long) = runs.any { it.start / 60000 == start / 60000 }
 
     init {
         viewModelScope.launch {
@@ -76,18 +113,22 @@ class RunModel(app: Application) : AndroidViewModel(app) {
             syncError = null
             try {
                 val end = today
-                val first = end.minusDays(6)
-                val records = withContext(Dispatchers.IO) {
+                val first = end.minusDays(SYNC_DAYS - 1)
+                val result = withContext(Dispatchers.IO) {
                     readHealth(getApplication(), first, end)
                 }
-                if (records.isEmpty() && (!connected || dao.imported(first.toEpochDay(), end.toEpochDay()).isNotEmpty())) {
-                    syncError = "未找到近 7 天的小米跑步，请先核对小米运动健康的同步设置。已保留本地记录。"
+                if (result.runs.isEmpty()) {
+                    syncError = if (result.sessions == 0)
+                        "Health Connect 近 30 天没有小米运动记录。若小米未提供共享入口，请使用截图导入。"
+                    else "读到 ${result.sessions} 条小米运动记录，其中没有标记为户外跑或跑步机的记录。可用截图导入。"
                     return@launch
                 }
-                dao.merge(first.toEpochDay(), end.toEpochDay(), records)
+                val since = if (connected) prefs.getLong("connectedSince", end.toEpochDay()) else end.toEpochDay()
+                dao.merge(first.toEpochDay(), end.toEpochDay(), result.runs, since)
                 connected = true
                 lastSync = LocalDateTime.now().format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))
-                prefs.edit().putBoolean("health", true).putString("last", lastSync).apply()
+                prefs.edit().putBoolean("health", true).putString("last", lastSync)
+                    .putLong("connectedSince", since).apply()
             } catch (e: CancellationException) {
                 throw e
             } catch (_: SecurityException) {
